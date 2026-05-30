@@ -322,12 +322,26 @@ const plugin: Plugin = async () => {
           apiKey: "",
           baseURL: "https://api.anthropic.com/v1",
           async fetch(input: RequestInfo | URL, init?: RequestInit) {
-            const latest = getCachedCredentials()
+            let latest = getCachedCredentials()
             if (!latest) {
-              log("fetch_no_credentials", { modelId: "unknown" })
-              throw new Error(
-                "Claude Code credentials are unavailable or expired. Run `claude` to refresh them.",
-              )
+              // bui-fix: a single failed refresh (transient network, 5xx,
+              // momentary rate-limit) clears accountCacheMap and leaves the
+              // long-lived serve process unable to recover until restart —
+              // even though ~/.claude/.credentials.json on disk is healthy
+              // and a fresh process would refresh fine. Re-read the accounts
+              // file once before giving up; this picks up any external
+              // rotation (e.g. the `claude` CLI writing a new token) and
+              // restores file-sourced accounts so refreshIfNeeded can retry.
+              log("fetch_no_credentials_retrying", { modelId: "unknown" })
+              refreshAccountsList()
+              latest = getCachedCredentials()
+              if (!latest) {
+                log("fetch_no_credentials", { modelId: "unknown" })
+                throw new Error(
+                  "Claude Code credentials are unavailable or expired. Run `claude` to refresh them.",
+                )
+              }
+              log("fetch_no_credentials_recovered", { modelId: "unknown" })
             }
 
             const requestInit = init ?? {}
